@@ -1,0 +1,220 @@
+// Runs the module in Haku's own sandbox against a made-up Emby.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
+import { ModuleError, startModule } from 'haku-sdk/testing'
+import type { ModuleRequest } from 'haku-sdk/testing'
+import { startSocket } from './socket.ts'
+
+const now = '2026-12-24T12:00:00.000Z'
+const minutes = (count: number) => count * 60 * 10_000_000
+const at = 'http://192.168.1.20:8096'
+const robin = { Id: 'u1', Name: 'Robin' }, sam = { Id: 'u2', Name: 'Sam' }
+const movie = (Id: string, Name: string, change: object = {}) => ({ Id, Name, Type: 'Movie', ProductionYear: 2026, RunTimeTicks: minutes(100), ImageTags: { Primary: `${Id}p` }, BackdropImageTags: [`${Id}b`], ...change })
+const episode = (Id: string, change: object = {}) => ({
+  Id, Name: 'The Tide Turns', Type: 'Episode', SeriesName: 'Harbour Lights', SeriesId: 's1', SeriesPrimaryImageTag: 's1p', ParentIndexNumber: 1, IndexNumber: 4,
+  RunTimeTicks: minutes(48), ImageTags: { Primary: `${Id}p` }, ParentBackdropItemId: 's1', ParentBackdropImageTags: ['s1b'], ...change,
+})
+const session = (device: string, user: typeof robin, item: object, position: number, state: object = {}, change: object = {}) => ({
+  DeviceId: device, DeviceName: 'Living room TV', Client: 'Emby Android TV', UserId: user.Id, UserName: user.Name, LastPlaybackCheckIn: now,
+  NowPlayingItem: item, PlayState: { PositionTicks: minutes(position), IsPaused: false, PlayMethod: 'DirectPlay', ...state }, ...change,
+})
+// Emby lists the API key itself, and screens that are only open.
+const idle = [{ DeviceId: 'key', DeviceName: 'Emby Server', Client: 'Haku' }, { DeviceId: 'phone', DeviceName: 'Phone', Client: 'Emby for iOS', UserId: 'u1', UserName: 'Robin' }]
+
+type Answers = Record<string, unknown>
+const start = (answers: Answers = {}, answer?: (request: ModuleRequest) => Response | undefined, socket?: { port: number }, address = '192.168.1.20:8096', slow = 0) => startModule({
+  settings: { address, apiKey: 'made-up-key' }, now, route: () => socket && { address: '127.0.0.1', port: socket.port },
+  respond: async request => {
+    if (slow) await wait(slow)
+    const pathname = request.url.pathname.replace(/^\/emby/, '')
+    const made = answer?.(request)
+    if (made) return made
+    const found: Answers = {
+      '/System/Info/Public': { ServerName: 'Attic' }, '/Users': [robin, sam, { Id: 'u3', Name: 'Gone', Policy: { IsDisabled: true } }], '/Sessions': idle,
+      '/Shows/NextUp': { Items: [] },
+      '/Items/Counts': { MovieCount: 412, SeriesCount: 58, EpisodeCount: 2914, SongCount: 6120 }, '/Items': { Items: [] }, ...answers,
+    }
+    // An unfinished list and a list of new titles are each person's own.
+    const own = /^\/Users\/\w+\/Items\/(Resume|Latest)$/.exec(pathname)?.[1]
+    const body = found[`${pathname}?${request.url.searchParams.get('UserId')}`] ?? found[pathname] ?? (own === 'Resume' ? { Items: [] } : own ? [] : undefined)
+    return body === undefined ? new Response('', { status: 404 }) : Response.json(body)
+  },
+})
+const rejects = (work: Promise<unknown>, pattern: RegExp) => assert.rejects(work, error => error instanceof ModuleError && pattern.test(error.message))
+const value = (reports: { key: string; capability: string; value: unknown }[], key: string, capability: string) =>
+  reports.find(report => report.key === key && report.capability === (capability.includes('.') ? capability : `satorusaka.emby.${capability}.v1`))?.value as any
+/** Hands over what the socket sent, once it is there. */
+async function delivered(module: Awaited<ReturnType<typeof start>>, done: (reports: any[]) => boolean) {
+  const reports: any[] = []
+  for (let tries = 0; tries < 100 && !done(reports); tries++) { await wait(20); reports.push(...await module.deliver()) }
+  assert.ok(done(reports), 'nothing arrived')
+  return reports
+}
+
+test('lists the server and its people, and sends the key only to Emby', async () => {
+  await using module = await start()
+  assert.deepEqual((await module.catalog()).map(({ key, label, partOf }) => [key, label, partOf]), [
+    ['server', 'Attic', undefined], ['user:u1', 'Robin', 'server'], ['user:u2', 'Sam', 'server'],
+  ])
+  await module.refresh()
+  assert.ok(module.requests.every(({ url, method, headers }) => url.origin === at && method === 'GET' && headers['x-emby-token'] === 'made-up-key'))
+})
+
+test('keeps to names Haku accepts, without control characters or half an emoji', async () => {
+  await using module = await start({ '/Users': [{ Id: 'u1', Name: `Robin\u0007${'🎬'.repeat(90)}` }] })
+  const { label } = (await module.catalog())[1]!
+  assert.ok(label.startsWith('Robin ') && label.length <= 120 && !/[\p{Cc}\p{Cs}]/u.test(label), label)
+})
+
+test('reports who is watching, with paused ones last', async () => {
+  await using module = await start({ '/Sessions': [
+    ...idle, session('phone', sam, movie('m1', 'Night Ferry'), 79, { IsPaused: true }), session('tv', robin, episode('e4'), 30),
+    session('c2', sam, movie('m2', 'The Long Orbit', { RunTimeTicks: minutes(122) }), 30, { PlayMethod: 'Transcode' }, { DeviceName: 'Chrome', TranscodingInfo: { Height: 1080, Bitrate: 8_100_000 } }),
+  ] })
+  await module.catalog()
+  const report = value(await module.refresh(['server']), 'server', 'watching')
+  assert.deepEqual({ ...report, items: undefined }, {
+    server: 'Attic', count: 3, converting: 1, people: 'Robin and Sam', more: '+2', title: 'Harbour Lights', detail: 'Robin · 18 min left', percent: 63, still: `${at}/Items/e4/Images/Primary?maxWidth=512&tag=e4p`, items: undefined,
+  })
+  assert.deepEqual(report.items, [
+    { title: 'Harbour Lights', person: 'Robin', device: 'Living room TV', poster: `${at}/Items/s1/Images/Primary?maxHeight=300&tag=s1p`, percent: 63, left: '18 min left', paused: false, converting: false, how: 'S1 E4 · Direct play' },
+    { title: 'The Long Orbit', person: 'Sam', device: 'Chrome', poster: `${at}/Items/m2/Images/Primary?maxHeight=300&tag=m2p`, percent: 25, left: '1 h 32 min left', paused: false, converting: true, how: 'Converting to 1080p, 8 Mbps' },
+    { title: 'Night Ferry', person: 'Sam', device: 'Living room TV', poster: `${at}/Items/m1/Images/Primary?maxHeight=300&tag=m1p`, percent: 79, left: '21 min left', paused: true, converting: false, how: 'Direct play' },
+  ])
+})
+
+test('reports nobody watching', async () => {
+  await using module = await start()
+  await module.catalog()
+  const reports = await module.refresh(['server'])
+  assert.deepEqual([value(reports, 'server', 'watching').count, value(reports, 'server', 'watching').still], [0, null])
+})
+
+test('manages with live TV, which has no length or picture, and with music', async () => {
+  const song = { Id: 'a1', Name: 'Tidewater', Type: 'Audio', Artists: ['The Moorings'], Album: 'Low Water', AlbumId: 'al', AlbumPrimaryImageTag: 'alp', RunTimeTicks: minutes(4) }
+  await using module = await start({ '/Sessions': [session('tv', robin, { Id: 't1', Name: 'Channel 5', Type: 'TvChannel' }, 0, {}, { TranscodingInfo: null }), session('c2', sam, song, 1)] })
+  await module.catalog()
+  const reports = await module.refresh(['server'])
+  const { items: [channel, music] } = value(reports, 'server', 'watching')
+  assert.deepEqual([channel.title, channel.percent, channel.left, channel.poster], ['Channel 5', null, '', null])
+  assert.deepEqual([music.title, music.percent, music.poster], ['Tidewater', 25, `${at}/Items/al/Images/Primary?maxHeight=300&tag=alp`])
+})
+
+test('reports what a person can continue, then their next episodes', async () => {
+  const begun = movie('m1', 'Kestrel', { UserData: { PlaybackPositionTicks: minutes(35) } })
+  await using module = await start({ '/Users/u1/Items/Resume': { Items: [begun, episode('e5', { IndexNumber: 5, ImageTags: {}, UserData: { PlaybackPositionTicks: 0 } })] }, '/Shows/NextUp?u1': { Items: [begun] } })
+  await module.catalog()
+  const reports = await module.refresh(['user:u1', 'user:u2', 'user:gone'])
+  const report = value(reports, 'user:u1', 'continue')
+  assert.deepEqual([report.person, report.count, report.title, report.detail, report.percent], ['Robin', 2, 'Kestrel', '1 h 5 min left', 35])
+  assert.deepEqual(report.items, [
+    { title: 'Kestrel', detail: 'Movie', left: '1 h 5 min left', percent: 35, still: `${at}/Items/m1/Images/Backdrop/0?maxWidth=512&tag=m1b` },
+    { title: 'Harbour Lights', detail: 'S1 E5', left: 'Next episode', percent: 0, still: `${at}/Items/s1/Images/Backdrop/0?maxWidth=512&tag=s1b` },
+  ])
+  assert.equal(value(reports, 'user:u2', 'continue').count, 0)
+  assert.equal(value(reports, 'user:gone', 'continue'), null)
+})
+
+test('reports what is new to a person', async () => {
+  const show = { Id: 's1', Name: 'Harbour Lights', Type: 'Series', ProductionYear: 2025, ImageTags: { Primary: 's1p' }, BackdropImageTags: ['s1b'] }
+  await using module = await start({ '/Users/u1/Items/Latest': [movie('m1', 'Moss'), show, episode('e4')] })
+  await module.catalog()
+  const report = value(await module.refresh(['user:u1']), 'user:u1', 'added')
+  assert.deepEqual([report.count, report.title, report.detail, report.still], [3, 'Moss', 'Movie · 2026', `${at}/Items/m1/Images/Backdrop/0?maxWidth=512&tag=m1b`])
+  assert.deepEqual(report.items.map(({ title, detail }: any) => [title, detail]), [['Moss', '2026'], ['Harbour Lights', 'Show'], ['Harbour Lights', 'S1 E4']])
+})
+
+test('sums the library up', async () => {
+  const answers: Answers = { '/Items': { Items: [{ Id: '1', Type: 'Movie', DateCreated: '2026-12-20T00:00:00.0000000Z' }, { Id: '2', Type: 'Movie', DateCreated: '2026-11-01T00:00:00Z' }] } }
+  await using module = await start(answers)
+  await module.catalog()
+  assert.deepEqual(value(await module.refresh(['server']), 'server', 'library'), { server: 'Attic', movies: 412, shows: 58, episodes: 2914, songs: 6120, week: '1 new this week' })
+})
+
+test('reads a big household without asking for too much at once', async () => {
+  const people = Array.from({ length: 12 }, (_, index) => ({ Id: `p${index}`, Name: `Person ${index}` }))
+  await using module = await start({ '/Users': people }, undefined, undefined, undefined, 20)
+  await module.catalog()
+  const reports = await module.refresh()
+  assert.equal(reports.filter(({ capability, value }) => capability.endsWith('added.v1') && value).length, 12)
+})
+
+test('shares one read between calls close together', async () => {
+  await using module = await start()
+  await module.catalog()
+  await module.refresh()
+  const requests = module.requests.length
+  await module.refresh()
+  assert.equal(module.requests.length, requests)
+  module.advance(15_000)
+  await module.refresh()
+  assert.deepEqual(module.requests.slice(requests).map(({ url }) => url.pathname), ['/Sessions'])
+})
+
+test('lists again when a person is added, not when a new screen plays', async () => {
+  const answers: Answers = {}
+  await using module = await start(answers)
+  await module.catalog()
+  answers['/Sessions'] = [session('new', robin, movie('m1', 'Moss'), 1)]
+  module.advance(15_000)
+  await module.refresh(['server'])
+  assert.equal(module.reloads, 0)
+  answers['/Users'] = [robin, sam, { Id: 'u4', Name: 'Alex' }]
+  module.advance(5 * 60_000)
+  await module.refresh(['server'])
+  assert.equal(module.reloads, 1)
+})
+
+test('follows Emby live, and says only what is new', async () => {
+  await using socket = await startSocket()
+  const answers: Answers = {}
+  await using module = await start(answers, undefined, socket)
+  await module.catalog()
+  await delivered(module, () => socket.received.length > 0)
+  assert.deepEqual(socket.paths, [{ path: '/embywebsocket', key: 'made-up-key' }])
+  assert.deepEqual(socket.received, [{ MessageType: 'SessionsStart', Data: '0,2000' }])
+
+  await module.refresh()
+  const playing = (position: number, state: object = {}, later = 0) => ({ MessageType: 'Sessions', Data: [...idle, session('tv', robin, episode('e4'), position, state, { LastPlaybackCheckIn: new Date(Date.parse(now) + later).toISOString() })] })
+  socket.send(playing(30))
+  const started = await delivered(module, reports => reports.length > 0)
+  assert.deepEqual(started.map(({ key }) => key), ['server'])
+  assert.equal(started[0].value.items[0].paused, false)
+
+  // Two seconds on, as expected: nothing to say. Then a pause.
+  socket.send(playing(30 + 2 / 60, {}, 2_000))
+  await wait(100)
+  assert.deepEqual(await module.deliver(), [])
+  socket.send(playing(30 + 4 / 60, { IsPaused: true }, 4_000))
+  assert.equal((await delivered(module, reports => reports.length > 0))[0].value.items[0].paused, true)
+
+  // Stopping changes what Robin can continue.
+  answers['/Users/u1/Items/Resume'] = { Items: [episode('e4', { UserData: { PlaybackPositionTicks: minutes(30) } })] }
+  socket.send({ MessageType: 'Sessions', Data: idle })
+  const stopped = await delivered(module, reports => reports.some(({ key }) => key === 'user:u1'))
+  assert.equal(value(stopped, 'server', 'watching').count, 0)
+  assert.equal(value(stopped, 'user:u1', 'continue').detail, 'S1 E4 · 18 min left')
+
+  module.advance(15_000)
+  await module.refresh(['server'])
+  await wait(50)
+  assert.equal(socket.received.at(-1)!.MessageType, 'KeepAlive')
+})
+
+test('reads an Emby under a base path', async () => {
+  await using module = await start({}, undefined, undefined, 'https://media.lan/emby/')
+  assert.equal((await module.catalog())[0]!.label, 'Attic')
+  assert.ok(module.requests.every(({ url }) => url.href.startsWith('https://media.lan/emby/')))
+})
+
+test('says what is wrong with a key or an address', async () => {
+  const failing = async (answer: () => Response, pattern: RegExp) => {
+    await using module = await start({}, answer)
+    await rejects(module.catalog(), pattern)
+  }
+  await failing(() => new Response('', { status: 401 }), /doesn’t know this key/)
+  await failing(() => new Response('<html>', { status: 200 }), /no Emby at this address/)
+  await failing(() => new Response('', { status: 301, headers: { location: 'https://media.lan/Users' } }), /Use https:\/\/media\.lan instead/)
+  await failing(() => new Response('', { status: 503 }), /answered 503/)
+})
