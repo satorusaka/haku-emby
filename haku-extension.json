@@ -1,0 +1,99 @@
+{
+  "formatVersion": 1,
+  "id": "satorusaka.emby",
+  "title": "Emby",
+  "description": "Who is watching, where you left off and what’s new, from your own Emby.",
+  "icon": "smart_display",
+  "repository": "satorusaka/haku-emby",
+  "version": "1.0.0",
+  "compatibility": {
+    "serverMajor": 1,
+    "haku": "0.2.0"
+  },
+  "sdk": "0.2.2",
+  "iconFile": {
+    "path": "release/icon.png",
+    "sha256": "12c420023fd1f4e4738c4f43cb96b8bad0abb95f4b652261f5c8ec45006e71c2"
+  },
+  "widgets": [
+    {
+      "path": "release/satorusaka.emby.continue.widget.json",
+      "sha256": "490e406ec1d1b04bf355e5e99d080157e5cd46be3ba0ce402a682965b17c95f3"
+    },
+    {
+      "path": "release/satorusaka.emby.library.widget.json",
+      "sha256": "7eb447c543c55e1bebfbdbda9ad04bcafb7f55b6760fee5d85b73b7f3ca6d240"
+    },
+    {
+      "path": "release/satorusaka.emby.recent.widget.json",
+      "sha256": "9b3e97bcd537a1c129511d4d611dd4adbd4187faa80e78001f67df9c5e7fb1e4"
+    },
+    {
+      "path": "release/satorusaka.emby.watching.widget.json",
+      "sha256": "c7493cf92d0db7068d94ddc71597e73b567fc48ceffb89ac39dbbf5080077946"
+    }
+  ],
+  "capabilities": [
+    {
+      "path": "release/satorusaka.emby.added.v1.capability.json",
+      "sha256": "004ecbc2959a27be69a23416a9f80b0e86af4783685c0c0b723b77f90ca42ecd"
+    },
+    {
+      "path": "release/satorusaka.emby.continue.v1.capability.json",
+      "sha256": "02a9afe4709ecb56002b522e789da2ab218c80780d0d3a3df8a7067a1404f201"
+    },
+    {
+      "path": "release/satorusaka.emby.library.v1.capability.json",
+      "sha256": "e792e22f61f7f656e698b35f2be5e22962459559f874442c7c2dd09b00daf528"
+    },
+    {
+      "path": "release/satorusaka.emby.watching.v1.capability.json",
+      "sha256": "d57564d01d28165aeababc702988da5d40383d1d0d17f22b848cec06abfd417d"
+    }
+  ],
+  "connection": {
+    "settings": [
+      {
+        "key": "address",
+        "label": "Emby address",
+        "type": "address"
+      },
+      {
+        "key": "apiKey",
+        "label": "API key",
+        "secret": true
+      }
+    ],
+    "apiKey": {
+      "setting": "apiKey",
+      "create": {
+        "setting": "address",
+        "path": "/web/index.html#!/apikeys"
+      }
+    }
+  },
+  "runtime": {
+    "module": {
+      "path": "release/runtime.js",
+      "sha256": "5923ec212e8808dfba40defe38d59528e1f13b4854a3d17a47af10b2ae34be4b"
+    },
+    "refreshSeconds": 15,
+    "local": [
+      {
+        "setting": "address",
+        "protocols": [
+          "http",
+          "https",
+          "ws",
+          "wss"
+        ],
+        "purpose": "Reads what is playing and what is in your library"
+      }
+    ],
+    "sendTo": {
+      "apiKey": [
+        "local:address"
+      ]
+    }
+  }
+}
