@@ -12,7 +12,7 @@ export default defineExtension({
   icon: 'smart_display',
   iconFile: 'icon.png',
   repository: 'satorusaka/haku-emby',
-  version: '1.0.0',
+  version: '1.0.1',
   haku: '0.2.0',
   widgets: [watchingWidget, continueWidget, recentWidget, libraryWidget],
   capabilities: [watching, unfinished, added, library],
