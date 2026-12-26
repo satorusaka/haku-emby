@@ -5,12 +5,12 @@
   "description": "Who is watching, where you left off and what’s new, from your own Emby.",
   "icon": "smart_display",
   "repository": "satorusaka/haku-emby",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "compatibility": {
     "serverMajor": 1,
     "haku": "0.2.0"
   },
-  "sdk": "0.2.2",
+  "sdk": "0.7.0",
   "iconFile": {
     "path": "release/icon.png",
     "sha256": "12c420023fd1f4e4738c4f43cb96b8bad0abb95f4b652261f5c8ec45006e71c2"
@@ -75,7 +75,7 @@
   "runtime": {
     "module": {
       "path": "release/runtime.js",
-      "sha256": "5923ec212e8808dfba40defe38d59528e1f13b4854a3d17a47af10b2ae34be4b"
+      "sha256": "22ab841ee1c6e0b281361f8ff848487cea6d3bc4f9c67c51c0d4ca0814d0d43e"
     },
     "refreshSeconds": 15,
     "local": [
