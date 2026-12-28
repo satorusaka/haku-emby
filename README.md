@@ -11,9 +11,11 @@ A Haku extension that shows what your own [Emby](https://emby.media) is playing 
 
 The widgets show the server's name beside the title. Turn off **Server name** in a widget's settings to hide it. They only show; they can't pause or start anything yet.
 
+Full pages can show what is being watched, and how many movies, shows, episodes or songs you have.
+
 ## Set it up
 
-Needs a Haku that shows pictures in extension widgets (0.2.0).
+Needs Haku 0.3.0.
 
 1. In Emby, open **Dashboard › API Keys** and add a key.
 2. In Studio, install the extension from `satorusaka/haku-emby`, add the integration, and enter Emby's address and the key.
@@ -42,6 +44,7 @@ Needs Node 24. `npm install` brings [haku-sdk](https://github.com/satorusaka/Hak
 | `src/module.ts` | The module Haku runs in its sandbox: Emby's API to reports |
 | `src/capabilities.ts` | What the module reports to the four widgets |
 | `src/watching.ts`, `src/continue.ts`, `src/recent.ts`, `src/library.ts` | The widgets; `src/parts.ts` holds what they share |
+| `src/complications.ts` | The small readings for full pages |
 | `release/`, `haku-extension.json` | What Haku installs. Generated: run `npm run build` |
 
 Tested with a real Emby 4.10.3.0 and a small library, with playback reported by a script. Not tested yet: Emby's own TV and phone apps, live TV, a large library, HTTPS behind a proxy, and older versions.
