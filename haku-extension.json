@@ -5,7 +5,7 @@
   "description": "Who is watching, where you left off and what’s new, from your own Emby.",
   "icon": "smart_display",
   "repository": "satorusaka/haku-emby",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "compatibility": {
     "serverMajor": 1,
     "haku": "0.3.0"
@@ -30,7 +30,7 @@
     },
     {
       "path": "release/satorusaka.emby.watching.widget.json",
-      "sha256": "c7493cf92d0db7068d94ddc71597e73b567fc48ceffb89ac39dbbf5080077946"
+      "sha256": "4d686919134fd007f3dadba88baa1a4fa788d9afa8ab181929c06b7f72c3cad7"
     }
   ],
   "complications": [
